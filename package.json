@@ -5,7 +5,7 @@
   "description": "Wild Eights — railway-compartment card game on the StarHermit engine",
   "scripts": {
     "test": "npm run test:unit && npm run test:native",
-    "test:unit": "node tests/rules.test.js && node --test tests/server.test.mjs tests/save.test.mjs tests/i18n.test.mjs && node tools/build-server.mjs --check",
+    "test:unit": "node tests/rules.test.js && node --test tests/server.test.mjs tests/save.test.mjs tests/i18n.test.mjs tests/match.test.mjs && node tools/build-server.mjs --check",
     "test:native": "node tests/native.mjs",
     "test:online": "node tools/online-play.mjs",
     "test:browser": "node tools/browser-play.mjs .",

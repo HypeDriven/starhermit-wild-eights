@@ -26,8 +26,8 @@
 
   var SEATS = 4;
   var SHAPE = { teamCount: 1, seatsPerTeam: SEATS };
-  function newRoom(name) {
-    return { teamCount: 1, seatsPerTeam: SEATS, backfillAiPlayers: true, metadata: { game: "wild-eights", name: name || null } };
+  function newRoom(name, specials) {
+    return { teamCount: 1, seatsPerTeam: SEATS, backfillAiPlayers: true, metadata: { game: "wild-eights", name: name || null, specials: specials || null } };
   }
   function errKind(e) { return (e && (e.kind || e.code || e.name)) || ""; }
   function conflict(e) {
@@ -43,8 +43,8 @@
     });
   }
   /** Host a table: a new room, opened for quick join. */
-  function hostTable(platform, name) {
-    return platform.createRoom(newRoom(name)).then(function (room) {
+  function hostTable(platform, name, specials) {
+    return platform.createRoom(newRoom(name, specials)).then(function (room) {
       return platform.openRoom(room.id).catch(function () { return room; });
     }, function (e) { return recover(platform, e); });
   }

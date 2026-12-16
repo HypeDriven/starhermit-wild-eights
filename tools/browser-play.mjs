@@ -66,7 +66,8 @@ for (const v of views) {
   page.on('response', (r) => { if (r.status() >= 400 && !/\/api\//.test(r.url())) problems.push(`http ${r.status()}: ${r.url()}`); });
   await page.goto(url, { waitUntil: 'load', timeout: 120000 });
   const started = await page.waitForFunction(() => ['running', 'error'].includes(document.documentElement.dataset.starhermit), null, { timeout: 90000 }).then(() => true, () => false);
-  await page.waitForTimeout(4000);
+  await page.getByRole('button', { name: 'Daily Challenge', exact: true }).waitFor({ timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(1000);
   const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `${v.name}-${name}.png`) }); } };
   const find = (name) => page.getByRole('button', { name, exact: true }).or(page.getByRole('checkbox', { name, exact: true })).or(page.getByText(name, { exact: true })).first();
   /** A tap / click at window coordinates (CSS px). */
@@ -87,8 +88,8 @@ for (const v of views) {
     await press(find('Daily Challenge'));
     await page.waitForTimeout(3000);
     await shot('table');
-    for (let turn = 0; turn < 120; turn++) {
-      if (await page.getByText('Round over', { exact: true }).count()) { done = true; break; }
+    for (let turn = 0; turn < 300; turn++) {
+      if (await page.getByText(/^Round over/).count()) { done = true; break; }
       const suit = page.getByRole('button', { name: /^(hearts|diamonds|clubs|spades) \(\d+\)$/ }).first();
       if (await suit.count()) { await press(suit); await page.waitForTimeout(400); continue; }
       const card = page.getByRole('button', { name: /, playable$/ }).first();
@@ -98,7 +99,7 @@ for (const v of views) {
     }
     await page.waitForTimeout(1500);
     await shot('results');
-    if (!done) throw new Error('the round did not reach its results');
+    if (!done) throw new Error('the round did not reach its results: ' + (await page.locator('body').ariaSnapshot().catch(() => '')).replace(/\n/g, ' ').slice(0, 600));
   } catch (e) { problems.push(String(e.message || e)); }
   const state = await page.evaluate(() => document.documentElement.dataset.starhermit).catch(() => 'gone');
   if (state === 'error') problems.push('runtime error screen');

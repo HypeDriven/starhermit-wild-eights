@@ -28,16 +28,16 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // picker, pause and erase confirmations are dialogs. The old media queries
 // are layouts picked by the window's logical size (portrait phones, short
 // landscape: HUD | table | hand).
-import { frame } from "starhermit:engine";
+import { frame, quit } from "starhermit:engine";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { C, W, type Card, type Suit } from "./game.ts";
+import { C, Sv, W, type Card, type Specials, type Suit } from "./game.ts";
 import { L, S, T, TN } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import {
-  achievementName, acceptInvite, app, back, canUndo, cardName, closeDialog, currentLesson, declare, drawCard, fresh, hint, hostTable, hostedLeave,
+  achievementName, acceptInvite, app, back, canUndo, cardName, closeDialog, currentLesson, declare, drawCard, exportHistory, fresh, hint, historyName, hostTable, hostedLeave,
   hostedStart, humanTurn, invite, inviteFriend, joinByCode, keysFor, later, leaveToTitle, legalNow, msgText, mySeat, nextStage, nowMs, objectiveText,
-  onCardChosen, openPause, openWipe, opponentsText, play, playAgain, quickJoin, rerender, restartRound, resume, rosterLines, session, show,
+  matchText, onCardChosen, openPause, openWipe, opponentsText, play, playAgain, quickJoin, rerender, restartRound, resume, resumeMatch, rosterLines, savedMatches, session, show, specialNote,
   showFriends, signIn, startChallenge, startDaily, startJourneyStage, startLearn, startPractice, suitGlyph, suitOrder, turnText, undo, wipeProgress,
   type Screen,
 } from "./main.ts";
@@ -69,6 +69,10 @@ function button(b: Btn): void {
   if (b.disabled) opts.disabled = true;
   if (b.selected) opts.selected = true;
   const s: ui.Style = {};
+  if (b.selected && style === "btn-small") {
+    s.background = "#ffb050";
+    s.text = { color: "#22160a" };
+  }
   if (b.width != null) s.width = b.width;
   if (b.minH != null) s.minHeight = b.minH;
   if (b.lines) {
@@ -180,6 +184,7 @@ function menuScreen(L0: Layout): void {
         case "journey": journeyScreen(w); break;
         case "challenges": challengesScreen(w); break;
         case "setup": setupScreen(w); break;
+        case "matches": matchesScreen(w); break;
         case "hosted": hostedScreen(w); break;
         case "results": resultsScreen(w); break;
         case "settings": settingsScreen(w); break;
@@ -217,9 +222,11 @@ function titleScreen(L0: Layout, w: number): void {
       { id: "btn-records", text: T("records"), style: "btn-ghost", act: () => show("records") }],
   ];
   const acct: Btn[] = [];
+  if (savedMatches().length) acct.push({ id: "btn-saved-matches", text: T("savedMatches"), act: () => show("matches") });
   if (!platform.signedIn()) acct.push({ id: "btn-signin", text: S("signIn"), style: "btn-ghost", act: signIn });
   else if (platform.inviteLink()) acct.push({ id: "btn-invite", text: S("invite"), style: "btn-ghost", act: invite });
-  if (acct.length) rows.push(acct);
+  acct.push({ id: "btn-exit-game", text: T("quitGame"), style: "btn-ghost", act: quit });
+  rows.push(acct);
   rows.forEach((r, i) => flow(`title-row-${i}`, r, w, 12, "center"));
   const doc = platform.progress();
   const done = Object.keys(doc.journey).filter((k) => doc.journey[k]!.won).length;
@@ -240,6 +247,7 @@ function modesScreen(w: number): void {
     ["mode-hosted", T("hostedPlay"), T("modeHostedText"), T("modeHostedMeta"), () => show("hosted")],
   ];
   gridOf("mode-grid", modes, Math.min(900, w), w < 1024 ? 180 : 220, 14, (m, cw) => modeCard(m[0], m[1], m[2], m[3], m[4], cw));
+  flow("match-links", [{ id: "btn-mode-matches", text: T("savedMatches"), act: () => show("matches") }], w);
   backBtn();
 }
 function journeyScreen(w: number): void {
@@ -270,19 +278,50 @@ function challengesScreen(w: number): void {
   backBtn();
 }
 function radioRow(label: string, legend: string, options: [string, number][], value: number, set: (v: number) => void, w: number): void {
+  const width = Math.min(w, 520);
   ui.column(`${label}-fs`, () => {
     ui.style(__l10nStyle("legend")).label(legend);
     ui.row(label, () => {
       for (const [text, v] of options) button({ id: `${label}-${v}`, text, style: "btn-small", selected: v === value, act: () => set(v) });
-    }, { spacing: 8, role: "radiogroup" });
-  }, { style: "fieldset", width: Math.min(w, 520), spacing: 10 });
+    }, { spacing: 8, role: "radiogroup", wrap: true, width: width - 32 });
+  }, { style: "fieldset", width, spacing: 10 });
 }
 function setupScreen(w: number): void {
   heading(T("practiceSetup"), w);
   radioRow("players", T("rivals"), [[T("rival1"), 2], [T("rival2"), 3], [T("rival3"), 4]], app.setup.players, (v) => { app.setup.players = v; }, w);
-  radioRow("difficulty", T("difficulty"), [[T("relaxed"), 0], [T("regular"), 1], [T("expert"), 2]], app.setup.difficulty, (v) => { app.setup.difficulty = v; }, w);
-  para(T("practiceNote"), w, "muted");
+  radioRow("difficulty", T("difficulty"), [[T("beginner"), 3], [T("regular"), 1], [T("expert"), 2]], app.setup.difficulty, (v) => { app.setup.difficulty = v; }, w);
+  radioRow("target", T("pointTarget"), [[T("singleHand"), 0], ["100", 100], ["250", 250], ["500", 500]], app.setup.target, (v) => { app.setup.target = v; }, w);
+  specialRules("local-rules", app.setup.specials, w);
+  para(T(app.setup.target ? "matchAutoSave" : "practiceNote"), w, "muted");
   flow("setup-actions", [{ id: "btn-start", text: T("start"), style: "btn-primary", act: startPractice }, { id: "btn-back", text: T("back"), style: "btn-ghost", act: back }], w);
+}
+
+const RULES: [keyof Specials, string][] = [["skip", "queenSkip"], ["reverse", "aceReverse"], ["drawTwo", "drawTwo"]];
+function specialRules(id: string, rules: Specials, w: number): void {
+  const width = Math.min(w, 720);
+  ui.column(id, () => {
+    para(T("specialRules"), width - 32, "legend");
+    flow(`${id}-actions`, RULES.map(([key, label]) => ({
+      id: `${id}-${key}`, text: T(label), selected: rules[key], style: "btn-small", act: () => { rules[key] = !rules[key]; },
+    })), width - 32, 7);
+  }, { style: "fieldset", width, spacing: 8 });
+}
+
+function matchesScreen(w: number): void {
+  heading(T("savedMatches"), w);
+  const matches = savedMatches();
+  if (!matches.length) para(T("noSavedMatches"), w, "muted");
+  for (const m of matches) {
+    const title = T("savedTable", { code: m.id.slice(-6).toUpperCase(), n: m.target });
+    const status = T("matchStanding", {
+      hand: m.hand, target: m.target,
+      scores: m.scores.map((score, i) => `${historyName(i ? "rival-" + i : "you", "")} ${score}`).join(" · "),
+    });
+    button({ id: m.id, text: title, lines: [{ text: title, cls: "mode-strong" }, { text: status, cls: "mode-text" }],
+      style: "mode-card", width: w, act: () => resumeMatch(m.id) });
+  }
+  flow("match-actions", [{ id: "btn-new-match", text: T("newTable"), act: () => show("setup") },
+    { id: "btn-back", text: T("back"), style: "btn-ghost", act: back }], w);
 }
 
 function hostedScreen(w: number): void {
@@ -293,6 +332,7 @@ function hostedScreen(w: number): void {
     flow("hosted-signin", [{ id: "btn-hosted-signin", text: S("signIn"), style: "btn-primary", act: signIn }], w);
   } else if (!H.lobby) {
     para(T("hostedText"), Math.min(w, 700), "muted");
+    specialRules("host-rules", app.hostedRules, w);
     flow("hosted-join", [
       { id: "btn-host", text: T("hostTable"), style: "btn-primary", act: hostTable, disabled: H.busy },
       { id: "btn-quick-join", text: T("quickJoin"), act: quickJoin, disabled: H.busy },
@@ -310,6 +350,8 @@ function hostedScreen(w: number): void {
   } else {
     const lobby = H.lobby;
     para(`${T("tableH")} ${lobby.code ?? String(lobby.room.id).slice(0, 6)}`, w, "h3");
+    const rules = W.specialRules((lobby.room.metadata as { specials?: unknown } | null)?.specials);
+    para(RULES.filter(([key]) => rules[key]).map(([, label]) => T(label)).join(" · ") || T("classicRules"), w, "muted");
     for (const [i, line] of rosterLines().entries()) para(`• ${line}`, w, "text", `lobby-p${i}`);
     const list: Btn[] = [];
     if (lobby.host) list.push({ id: "btn-start-hosted", text: T("startRound"), style: "btn-primary", act: hostedStart, disabled: lobby.starting || !!H.table });
@@ -349,10 +391,11 @@ function resultsScreen(w: number): void {
     rowOf("res-foot", [T("winnersScore"), "", String(r.total)], "td-foot");
   }, { width: tw0, spacing: 0 });
   para(r.extra, w, "muted", "results-extra");
+  if (r.match) para(matchText(), w, "headline", "match-result");
   const lb = app.lb;
   if (lb) para(lb === "posting" ? S("leaderboardPosting") : !lb.posted ? S("leaderboardNotPosted") : lb.rank ? S("leaderboardRank", { rank: lb.rank }) : S("leaderboardPosted"), w, "muted", "results-lb");
   if (r.unlocked.length) para(T("unlockedList", { list: r.unlocked.map(achievementName).join(", ") }), w, "achievements");
-  const list: Btn[] = [{ id: "btn-again", text: r.hosted ? T("hostedPlay") : T("playAgain"), style: "btn-primary", act: playAgain }];
+  const list: Btn[] = [{ id: "btn-again", text: r.hosted ? T("hostedPlay") : r.match ? T(r.match.complete ? "newTable" : "nextHand") : T("playAgain"), style: "btn-primary", act: playAgain }];
   if (r.nextStage) list.push({ id: "btn-next-stage", text: T("nextStage"), act: nextStage });
   list.push({ id: "btn-results-menu", text: T("menu"), style: "btn-ghost", act: leaveToTitle });
   flow("results-actions", list, w);
@@ -414,7 +457,27 @@ function recordsScreen(w: number): void {
   heading(T("records"), w);
   const d = platform.progress();
   para(T("recordsLine", { played: d.records.roundsPlayed, won: d.records.roundsWon, best: d.records.bestScore, streak: d.bestStreak }), w, "text");
+  const rate = d.records.roundsPlayed ? d.records.roundsWon / d.records.roundsPlayed : 0;
+  const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(rate);
+  para(T("winRate", { rate: percent }), w, "text", "win-rate");
   para(T("dailyDays", { n: d.dailyDays.length }), w, "text");
+  const seats = Sv.seatStats(d);
+  if (seats.length) {
+    ui.style(__l10nStyle("h3")).label(T("seatHistory"));
+    flow("record-seats", seats.map((entry) => ({
+      id: `record-${entry.id}`, text: historyName(entry.id, entry.name), style: "btn-small", selected: app.recordSeat === entry.id,
+      act: () => { app.recordSeat = entry.id; },
+    })), w, 8);
+    const row = seats.find((entry) => entry.id === app.recordSeat);
+    if (row) {
+      para(T("seatStats", { games: row.games, wins: row.wins, points: row.points }), w, "text", "seat-totals");
+      for (const [i, item] of row.recent.slice(0, 6).entries()) {
+        const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(item.at));
+        para(`${date} · ${T(item.won ? "historyWin" : "historyLoss", { n: item.points })}`, w, "muted", `seat-history-${i}`);
+      }
+      button({ id: "btn-copy-history", text: T("copyHistory"), act: exportHistory });
+    }
+  }
   ui.style(__l10nStyle("h3")).label(T("achievementsH"));
   for (const a of C.ACHIEVEMENTS) {
     const got = !!d.achievements[a.id];
@@ -477,8 +540,9 @@ function handZone(w: number, lefty: boolean): void {
       rows.forEach((row, ri) => ui.row(`hand-r${ri}`, () => { for (const c of row) cardButton(c, onTurn && legal.includes(c.id), c.id === app.selected, onTurn); }, { spacing: 8 }));
     }, { spacing: 10, background: flash ? "rgba(224, 96, 96, 0.35)" : undefined, padding: { top: 4, bottom: 4 } });
     const opp = opponentsText();
-    const drawBtn = (): void => button({ id: "btn-draw", text: T("draw"), name: T("draw"), act: () => { ui.setFocus(null); drawCard(); }, disabled: !onTurn });
-    const dw = btnWidth({ id: "", text: T("draw"), act: () => undefined });
+    const drawText = s.state.drawDebt ? T("takeDraw", { n: s.state.drawDebt }) : T("draw");
+    const drawBtn = (): void => button({ id: "btn-draw", text: drawText, act: () => { ui.setFocus(null); drawCard(); }, disabled: !onTurn });
+    const dw = btnWidth({ id: "", text: drawText, act: () => undefined });
     ui.row("tray", () => {
       if (!lefty) drawBtn();
       if (lefty) ui.spacer();
@@ -515,6 +579,7 @@ function gameScreen(L0: Layout): ui.Rect {
         ui.column("hud-col", () => {
           para(objectiveText(), 140, "objective-small", "objective-text");
           para(turnText(), 140, "turn-small", "turn-text");
+          ruleStatus(140, "turn-small");
           flow("hud-actions", hudButtons(), 140, 6);
         }, { width: 140, spacing: 6 });
         table = ui.spacer();
@@ -532,6 +597,7 @@ function gameScreen(L0: Layout): ui.Rect {
         ui.column("hud-text", () => {
           para(objectiveText(), tw0, "objective", "objective-text");
           para(turnText(), tw0, "turn", "turn-text");
+          ruleStatus(tw0, "turn");
         }, { spacing: 2, width: tw0 });
         if (!stack) { ui.spacer(); flow("hud-actions", btns, bw, 8); }
       }, { width: L0.inner, align: "start" });
@@ -542,6 +608,14 @@ function gameScreen(L0: Layout): ui.Rect {
     }, { width: L0.inner, height: L0.lh, spacing: 10, padding: { top: 12, bottom: L0.portrait ? 12 : 20 } });
   }
   return table!;
+}
+function ruleStatus(w: number, style: string): void {
+  const state = session?.state;
+  if (!state || state.winner !== null) return;
+  if (state.specials.reverse) para(T(state.direction < 0 ? "turnBackward" : "turnForward"), w, style, "direction-text");
+  if (state.drawDebt) para(T("drawStack", { n: state.drawDebt }), w, style, "draw-debt");
+  if (specialNote()) para(specialNote(), w, style, "special-note");
+  if (session?.match) para(matchText(), w, style, "match-standing");
 }
 
 // ------------------------------------------------------------------ dialogs and toasts
@@ -573,8 +647,8 @@ function dialogs(L0: Layout): void {
           { id: "btn-pause-options", text: T("optionsBtn"), act: () => __l10nOptions() },
           { id: "btn-pause-help", text: T("howToPlay"), act: () => { closeDialog(); show("help"); app.stack = ["game" as Screen]; } },
         ];
-        if (!session?.hosted) list.push({ id: "btn-restart-round", text: T("restartRound"), act: restartRound });
-        list.push({ id: "btn-quit", text: T("leaveRound"), style: "btn-ghost", act: leaveToTitle });
+        if (!session?.hosted && !session?.match) list.push({ id: "btn-restart-round", text: T("restartRound"), act: restartRound });
+        list.push({ id: "btn-quit", text: T(session?.match ? "mainMenu" : "leaveRound"), style: "btn-ghost", act: leaveToTitle });
         for (const b of list) button({ ...b, width: Math.min(320, L0.inner - 40) });
       }, { spacing: 12, align: "center" });
     });

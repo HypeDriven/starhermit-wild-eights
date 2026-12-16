@@ -23,6 +23,8 @@
       bestStreak: 0,
       dailyDays: [],        // ["2026-08-29"]
       records: { bestScore: 0, roundsPlayed: 0, roundsWon: 0 },
+      matches: {},
+      history: {},
       tutorialDone: false
     };
   }
@@ -46,6 +48,14 @@
     out.dailyDays = out.dailyDays.filter(function (d, i) { return out.dailyDays.indexOf(d) === i; }).sort();
     var r = raw.records || {};
     out.records = { bestScore: num(r.bestScore), roundsPlayed: num(r.roundsPlayed), roundsWon: num(r.roundsWon) };
+    Object.keys(raw.matches || {}).forEach(function (id) {
+      var m = cleanMatch(id, raw.matches[id]);
+      if (m) out.matches[id] = m;
+    });
+    Object.keys(raw.history || {}).forEach(function (id) {
+      var h = cleanHistory(id, raw.history[id]);
+      if (h) out.history[id] = h;
+    });
     out.tutorialDone = !!(raw.tutorialDone || (raw.settings && raw.settings.tutorialDone));
     return out;
   }
@@ -64,7 +74,84 @@
     ["bestScore", "roundsPlayed", "roundsWon"].forEach(function (k) { out.records[k] = Math.max(a.records[k], b.records[k]); });
     out.bestStreak = Math.max(a.bestStreak, b.bestStreak);
     out.tutorialDone = a.tutorialDone || b.tutorialDone;
+    Object.keys(b.matches).forEach(function (id) {
+      var other = b.matches[id], own = out.matches[id];
+      if (newerMatch(other, own)) out.matches[id] = other;
+    });
+    Object.keys(b.history).forEach(function (id) {
+      if (!out.history[id] || b.history[id].at > out.history[id].at) out.history[id] = b.history[id];
+    });
     return out;
+  }
+
+  function cleanMatch(id, m) {
+    if (!/^m-[a-z0-9]{1,48}$/.test(id) || !m || typeof m !== "object") return null;
+    var head = { id: id, at: num(m.at), hand: num(m.hand), tick: num(m.tick), closed: m.closed === true };
+    if (head.closed) return head;
+    if ([100, 250, 500].indexOf(m.target) < 0 || !Array.isArray(m.scores) || m.scores.length < 2 || m.scores.length > 4 ||
+        !m.state || typeof m.state !== "object" || !Array.isArray(m.state.hands) || m.state.hands.length !== m.scores.length) return null;
+    head.target = m.target;
+    head.scores = m.scores.map(num);
+    head.state = m.state;
+    head.difficulty = [0, 1, 2, 3].indexOf(m.difficulty) >= 0 ? m.difficulty : 1;
+    head.recorded = m.recorded === true;
+    head.eights = num(m.eights);
+    head.hints = num(m.hints);
+    return head;
+  }
+
+  function putMatch(doc, match) {
+    var clean = cleanMatch(match.id, match);
+    if (clean && newerMatch(clean, doc.matches[clean.id])) doc.matches[clean.id] = clean;
+  }
+
+  function newerMatch(next, prior) {
+    if (!prior) return true;
+    if (next.closed !== prior.closed) return next.closed;
+    if (next.hand !== prior.hand) return next.hand > prior.hand;
+    if (next.tick !== prior.tick) return next.tick > prior.tick;
+    if (next.recorded !== prior.recorded) return next.recorded === true;
+    return next.at >= prior.at;
+  }
+
+  function cleanHistory(id, item) {
+    if (!/^[a-z0-9-]{1,95}$/.test(id) || !item || !Array.isArray(item.seats) || item.seats.length < 2 ||
+        item.seats.length > 4 || !Number.isInteger(item.winner) || !item.seats[item.winner]) return null;
+    var seats = item.seats.map(function (seat) {
+      if (!seat || typeof seat.id !== "string" || !/^[a-z0-9-]{1,80}$/.test(seat.id)) return null;
+      return { id: seat.id, name: typeof seat.name === "string" ? seat.name.slice(0, 48) : "" };
+    });
+    if (seats.some(function (seat) { return !seat; })) return null;
+    return {
+      at: Math.min(num(item.at), 8640000000000000),
+      mode: typeof item.mode === "string" ? item.mode.slice(0, 16) : "",
+      winner: item.winner, points: num(item.points), seats: seats
+    };
+  }
+
+  function recordSeats(doc, id, item) {
+    var clean = cleanHistory(id, item);
+    if (!clean || doc.history[id]) return false;
+    doc.history[id] = clean;
+    return true;
+  }
+
+  function seatStats(doc) {
+    var map = Object.create(null);
+    var ids = Object.keys(doc.history).sort(function (a, b) { return doc.history[b].at - doc.history[a].at || (a < b ? 1 : -1); });
+    ids.forEach(function (id) {
+      var h = doc.history[id];
+      h.seats.forEach(function (seat, i) {
+        var stats = map[seat.id] || (map[seat.id] = { id: seat.id, name: seat.name, games: 0, wins: 0, points: 0, recent: [] });
+        var won = h.winner === i;
+        stats.games++;
+        if (won) { stats.wins++; stats.points += h.points; }
+        if (stats.recent.length < 12) stats.recent.push({ at: h.at, mode: h.mode, won: won, points: won ? h.points : 0 });
+      });
+    });
+    return Object.keys(map).map(function (id) { return map[id]; }).sort(function (a, b) {
+      return a.id === "you" ? -1 : b.id === "you" ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
   }
 
   function canonical(v) {
@@ -121,6 +208,7 @@
 
   return {
     fresh: fresh, readDoc: readDoc, merge: merge, same: same, canonical: canonical, recordRound: recordRound,
+    putMatch: putMatch, recordSeats: recordSeats, seatStats: seatStats,
     DEFAULT_OPTIONS: DEFAULT_OPTIONS, THEME_IDS: THEME_IDS, pickOptions: pickOptions, BROWSER_KEYS: BROWSER_KEYS
   };
 });

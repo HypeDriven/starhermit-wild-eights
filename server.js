@@ -77,6 +77,11 @@ var W = (function () {
     return c.rank;
   }
 
+  function specialRules(value) {
+    value = value || {};
+    return { skip: value.skip === true, reverse: value.reverse === true, drawTwo: value.drawTwo === true };
+  }
+
   // --- seeded random stream -------------------------------------------------
   // mulberry32 with explicit 32-bit state stored in game state (rngState).
   function rngNext(state) {
@@ -118,6 +123,8 @@ var W = (function () {
       difficulty: options.difficulty == null ? 1 : options.difficulty,
       current: 0,
       direction: 1,
+      specials: specialRules(options.specials),
+      drawDebt: 0,
       winner: null,
       terminalReason: null,
       activeSuit: null,          // set by first discard
@@ -158,6 +165,7 @@ var W = (function () {
   function topDiscard(state) { return state.discardPile[state.discardPile.length - 1]; }
 
   function canPlay(state, card) {
+    if (state.drawDebt > 0) return card.rank === 2;
     if (card.rank === 8) return true;
     var top = topDiscard(state);
     return card.suit === state.activeSuit || card.rank === top.rank;
@@ -173,11 +181,33 @@ var W = (function () {
     var hand = state.hands[state.current];
     var plays = [];
     for (var i = 0; i < hand.length; i++) if (canPlay(state, hand[i])) plays.push(hand[i].id);
-    return { player: state.current, plays: plays, canDraw: true, mustDeclareSuit: false };
+    return { player: state.current, plays: plays, canDraw: true, mustDeclareSuit: false, drawDebt: state.drawDebt || 0 };
   }
 
   function nextPlayer(state) {
     state.current = (state.current + state.direction + state.players) % state.players;
+  }
+
+  function takeCard(state, seat) {
+    if (state.stock.length === 0) {
+      if (state.discardPile.length <= 1) return null;
+      reshuffleStock(state);
+    }
+    var c = state.stock.pop();
+    state.hands[seat].push(c);
+    return c;
+  }
+
+  function takePenalty(state, seat, events) {
+    var count = state.drawDebt;
+    var cards = [];
+    while (cards.length < count) {
+      var c = takeCard(state, seat);
+      if (!c) break;
+      cards.push(c.id);
+    }
+    state.drawDebt = 0;
+    events.push({ type: "draw", player: seat, count: cards.length, cardIds: cards, penalty: true });
   }
 
   function reshuffleStock(state) {
@@ -270,13 +300,32 @@ var W = (function () {
         return { state: state, events: ev };
       }
       state.activeSuit = card.suit;
+      var rules = state.specials || {};
+      if (rules.reverse && card.rank === 14) {
+        state.direction *= -1;
+        ev.push({ type: "reverse", player: me, direction: state.direction });
+      }
+      if (rules.drawTwo && card.rank === 2) {
+        state.drawDebt = (state.drawDebt || 0) + 2;
+        ev.push({ type: "draw-two", player: me, count: state.drawDebt });
+      }
       if (hand.length === 0) {
+        // Settle a final two against the next seat before counting the hand.
+        if (state.drawDebt) {
+          nextPlayer(state);
+          takePenalty(state, state.current, ev);
+          state.current = me;
+        }
         state.winner = me;
         state.terminalReason = "empty-hand";
         computeScore(state);
         ev.push({ type: "win", player: me });
       } else {
         nextPlayer(state);
+        if (rules.skip && card.rank === 12) {
+          ev.push({ type: "skip", player: state.current });
+          nextPlayer(state);
+        }
       }
       return { state: state, events: ev };
     }
@@ -285,15 +334,17 @@ var W = (function () {
       if (me === 0) state.moveCount++;
       state.tick++;
       var drawn = [];
+      if (state.drawDebt > 0) {
+        takePenalty(state, me, drawn);
+        nextPlayer(state);
+        drawn.push({ type: "pass", player: me });
+        return { state: state, events: drawn };
+      }
       // Draw until a playable card appears; classic cap: 3 draws then pass.
       var playable = null;
       for (var d = 0; d < 3; d++) {
-        if (state.stock.length === 0) {
-          if (state.discardPile.length <= 1) { endByPoints(state, "stock-exhausted"); return { state: state, events: [{ type: "end", reason: "stock-exhausted" }] }; }
-          reshuffleStock(state);
-        }
-        var c2 = state.stock.pop();
-        state.hands[me].push(c2);
+        var c2 = takeCard(state, me);
+        if (!c2) { endByPoints(state, "stock-exhausted"); return { state: state, events: [{ type: "end", reason: "stock-exhausted" }] }; }
         drawn.push(c2.id);
         if (canPlay(state, c2)) { playable = c2; break; }
       }
@@ -331,7 +382,9 @@ var W = (function () {
     var playable = [];
     for (var p = 0; p < hand2.length; p++) if (la.plays.indexOf(hand2[p].id) >= 0) playable.push(hand2[p]);
     var pick;
-    if (difficulty <= 0) {
+    if (difficulty === 3) {
+      pick = playable.find(function (card) { return card.rank === 8; }) || playable[rngInt(state, playable.length)];
+    } else if (difficulty <= 0) {
       pick = playable[rngInt(state, playable.length)];
     } else {
       // Shed highest points, but hold eights unless hand is small or forced.
@@ -366,7 +419,7 @@ var W = (function () {
 
   // --- serialization / hashing / replay --------------------------------------
   function serialize(s) {
-    return {
+    var packed = {
       version: s.version, seed: s.seed >>> 0, rngState: s.rngState >>> 0, tick: s.tick,
       players: s.players, current: s.current, direction: s.direction,
       winner: s.winner, terminalReason: s.terminalReason,
@@ -377,6 +430,9 @@ var W = (function () {
       moveCount: s.moveCount, invalidActions: s.invalidActions,
       score: s.score || null
     };
+    if (s.specials && (s.specials.skip || s.specials.reverse || s.specials.drawTwo)) packed.specials = specialRules(s.specials);
+    if (s.drawDebt > 0) packed.drawDebt = s.drawDebt;
+    return packed;
   }
 
   function publicSnapshot(s, seat) {
@@ -406,6 +462,8 @@ var W = (function () {
       tick: o.tick, players: o.players || o.hands.length,
       ai: o.ai || null, difficulty: o.difficulty == null ? 1 : o.difficulty,
       current: o.current, direction: o.direction || 1,
+      specials: specialRules(o.specials),
+      drawDebt: o.specials && o.specials.drawTwo === true && Number.isInteger(o.drawDebt) && o.drawDebt >= 2 && o.drawDebt <= 8 && o.drawDebt % 2 === 0 ? o.drawDebt : 0,
       winner: o.winner === undefined ? null : o.winner,
       terminalReason: o.terminalReason || null,
       activeSuit: o.activeSuit, pendingSuitFor: o.pendingSuitFor === undefined ? null : o.pendingSuitFor,
@@ -463,7 +521,7 @@ var W = (function () {
   return {
     RULES_VERSION: RULES_VERSION, SUITS: SUITS, RANKS: RANKS,
     rankName: rankName, cardName: cardName, cardPoints: cardPoints, cardById: cardById,
-    newGame: newGame, legalActions: legalActions, applyCommand: applyCommand,
+    newGame: newGame, legalActions: legalActions, applyCommand: applyCommand, specialRules: specialRules,
     aiCommand: aiCommand, canPlay: canPlay,
     serialize: serialize, publicSnapshot: publicSnapshot, deserialize: deserialize, hash: hash, replay: replay,
     dailySeed: dailySeed
@@ -513,7 +571,7 @@ function newTable(ctx) {
   var ss = {
     kind: 'table',
     seats: seatsFromRoom(ctx),
-    state: W.serialize(W.newGame(seed, { players: SEATS, difficulty: DIFFICULTY })),
+    state: W.serialize(W.newGame(seed, { players: SEATS, difficulty: DIFFICULTY, specials: ctx.room.metadata && ctx.room.metadata.specials })),
     left: [false, false, false, false],
     offlineSince: [null, null, null, null],
     seen: [],
@@ -568,7 +626,7 @@ function snapFor(ss, st, seat, events, now) {
   for (var i = 0; i < SEATS; i++) { ai.push(!!ss.seats[i].ai); away.push(!ss.seats[i].ai && aiPlays(ss, i, now)); }
   return {
     type: 'snap', seat: seat,
-    names: ss.seats.map(function (s) { return s.name; }), ai: ai, away: away,
+    names: ss.seats.map(function (s) { return s.name; }), seatIds: ss.seats.map(function (s) { return s.userId; }), ai: ai, away: away,
     view: W.publicSnapshot(st, seat), events: eventsFor(events, seat), over: ss.over
   };
 }

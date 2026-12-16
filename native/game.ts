@@ -15,12 +15,15 @@ export interface State {
   version: number; seed: number; rngState: number; tick: number; players: number; difficulty: number; current: number; direction: number;
   winner: number | null; terminalReason: string | null; activeSuit: Suit | null; pendingSuitFor: number | null;
   hands: Card[][]; stock: Card[]; discardPile: Card[]; moveCount: number; invalidActions: number; score: Score | null;
+  specials: Specials; drawDebt: number;
 }
+export interface Specials { skip: boolean; reverse: boolean; drawTwo: boolean }
 export type Cmd = { type: "play"; cardId: number } | { type: "draw" } | { type: "declareSuit"; suit: Suit };
 export interface GameEvent { type: string; player?: number; cardId?: number; suit?: string; rank?: number; count?: number; cardIds?: number[]; reason?: string; k?: string }
 interface Rules {
   SUITS: Suit[]; rankName(r: number): string; cardPoints(c: Card): number; cardById(id: number): Card;
-  newGame(seed: number, o: { players: number; handSize?: number; difficulty?: number }): State;
+  newGame(seed: number, o: { players: number; handSize?: number; difficulty?: number; specials?: Specials }): State;
+  specialRules(o?: unknown): Specials;
   legalActions(s: State): { player: number; plays: number[]; canDraw: boolean; mustDeclareSuit: boolean; over?: boolean };
   applyCommand(s: State, c: Cmd): { state: State; events?: GameEvent[]; error?: string };
   aiCommand(s: State, difficulty: number): Cmd | null;
@@ -36,11 +39,23 @@ interface Content {
 export interface Doc {
   version: number; journey: Record<string, { won: boolean; bestMoves: number | null }>; achievements: Record<string, boolean>;
   streak: number; bestStreak: number; dailyDays: string[]; records: { bestScore: number; roundsPlayed: number; roundsWon: number }; tutorialDone: boolean;
+  matches: Record<string, SavedMatch>;
+  history: Record<string, HandHistory>;
 }
+interface MatchHead { id: string; at: number; hand: number; tick: number }
+export interface OpenMatch extends MatchHead {
+  closed: false; target: number; scores: number[]; state: unknown; difficulty: number; recorded: boolean; eights: number; hints: number;
+}
+export type SavedMatch = OpenMatch | (MatchHead & { closed: true });
+export interface HandHistory { at: number; mode: string; winner: number; points: number; seats: { id: string; name: string }[] }
+export interface SeatRecord { id: string; name: string; games: number; wins: number; points: number; recent: { at: number; mode: string; won: boolean; points: number }[] }
 export interface Options { theme: string; cvdPalette: boolean; leftHanded: boolean }
 interface SaveApi {
   fresh(): Doc; readDoc(raw: unknown): Doc; merge(local: unknown, remote: unknown): Doc; same(a: unknown, b: unknown): boolean;
   recordRound(doc: Doc, r: { mode: string; stageId: string | null; won: boolean; score: number; moves: number; eightsPlayed: number; invalid: number; hints: number; day: string | null; journeyTotal: number }): string[];
+  putMatch(doc: Doc, m: SavedMatch): void;
+  recordSeats(doc: Doc, id: string, h: HandHistory): boolean;
+  seatStats(doc: Doc): SeatRecord[];
   DEFAULT_OPTIONS: Options; pickOptions(raw: unknown): Partial<Options>; BROWSER_KEYS: string[];
 }
 const g = globalThis as unknown as { WEGame: Rules; WEContent: Content; WESave: SaveApi; WEOnline: unknown };
@@ -48,7 +63,7 @@ export const W = g.WEGame;
 export const C = g.WEContent;
 export const Sv = g.WESave;
 export const Online = g.WEOnline as {
-  hostTable(p: unknown, name?: string): Promise<import("starhermit:platform").Room>;
+  hostTable(p: unknown, name?: string, specials?: Specials): Promise<import("starhermit:platform").Room>;
   quickJoin(p: unknown, name?: string): Promise<import("starhermit:platform").Room>;
   joinCode(p: unknown, code: string): Promise<import("starhermit:platform").Room | null>;
   LobbyClient: new (p: unknown, room: import("starhermit:platform").Room, hooks: { onChange?: () => void; onPlaying?: (r: import("starhermit:platform").Room) => void; onClosed?: (reason: string) => void }) => Lobby;
@@ -62,5 +77,6 @@ export interface Lobby {
 export interface Snap {
   type: "snap"; seat: number; names: string[]; ai: boolean[]; away: boolean[]; view: unknown; events: GameEvent[];
   over: { winner: number; reason: string; score: Score } | null;
+  seatIds?: (string | null)[];
 }
 export interface Table { room: import("starhermit:platform").Room; snap: Snap | null; connected: boolean; unavailable: boolean; readonly seat: number; connect(): void; send(c: Cmd): void; flush(): void; leave(): Promise<void>; close(): void }

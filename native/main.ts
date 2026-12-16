@@ -16,11 +16,11 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 //
 // Time is the runtime's fixed steps (60 a second): delays (the results
 // screen after a round) run on a clock advanced 1000/60 ms per step.
-import { afterRender, clipboard, createTimers, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
+import { afterRender, clipboard, createTimers, files, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setReady } from "starhermit:engine";
 import { bindings, onAction, onPointerButton, onPointerMove, onTouch } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded, requestSignIn, type Room } from "starhermit:platform";
-import { C, Online, Sv, W, type Card, type Challenge, type Cmd, type GameEvent, type Lobby, type Snap, type Stage, type State, type Suit, type Table } from "./game.ts";
+import { C, Online, Sv, W, type Card, type Challenge, type Cmd, type GameEvent, type Lobby, type OpenMatch, type Snap, type Specials, type Stage, type State, type Suit, type Table } from "./game.ts";
 import * as audio from "./audio.ts";
 import { L, S, T, TN, type Vars } from "./i18n.ts";
 import * as platform from "./platform.ts";
@@ -29,18 +29,20 @@ import * as render from "./render.ts";
 import { drawScreens } from "./screens.ts";
 import { applyTokens, initStyles } from "./style.ts";
 
-export type Screen = "title" | "modes" | "journey" | "challenges" | "setup" | "hosted" | "game" | "results" | "settings" | "help" | "records";
+export type Screen = "title" | "modes" | "journey" | "challenges" | "setup" | "matches" | "hosted" | "game" | "results" | "settings" | "help" | "records";
 export type Dialog = "suit" | "pause" | "wipe" | null;
 export interface Msg { key: string; vars?: Vars; raw?: string }
 export interface Session {
   mode: string; state: State; undoStack: string[]; moveLimit: number | null; stageId: string | null; noUndo: boolean; tutorialStep: number;
   eightsPlayed: number; hintsUsed: number; startedAt: number; hosted: boolean; seat: number; replaySeed: number;
-  options: { players: number; handSize?: number; difficulty: number; moveLimit: number | null; noUndo: boolean; mastery?: boolean };
-  over: boolean; names: string[] | null; ai: boolean[]; away: boolean[];
+  options: { players: number; handSize?: number; difficulty: number; moveLimit: number | null; noUndo: boolean; mastery?: boolean; specials?: Specials };
+  over: boolean; names: string[] | null; ai: boolean[]; away: boolean[]; seatIds?: (string | null)[];
+  receipt: string; match?: { id: string; hand: number; target: number; scores: number[]; recorded: boolean };
 }
 export interface Results {
   won: boolean; headline: string; rows: { name: string; cards: number; points: number; winner: boolean }[]; total: number; extra: string;
   unlocked: string[]; nextStage: Stage | null; hosted: boolean;
+  match: { scores: number[]; target: number; complete: boolean } | null;
 }
 export interface Hosted {
   lobby: Lobby | null; table: Table | null; status: Msg | null; busy: boolean; code: string;
@@ -57,7 +59,10 @@ export const app = {
   toasts: [] as { text: string; until: number }[],
   results: null as Results | null,
   lb: null as platform.Posted | "posting" | null,
-  setup: { players: 4, difficulty: 1 },
+  setup: { players: 4, difficulty: 1, target: 0, specials: W.specialRules() },
+  hostedRules: W.specialRules(),
+  specialNote: null as { msg: Msg; until: number } | null,
+  recordSeat: "you",
   hosted: { lobby: null, table: null, status: null, busy: false, code: "", invites: [], friends: null, invited: [] } as Hosted,
   board: null as platform.BoardRow[] | null,
   flash: 0,
@@ -116,16 +121,19 @@ export function resume(): void { closeDialog(); app.stack = []; }
 export function openWipe(): void { openDialog("wipe"); }
 
 // ------------------------------------------------------------------ the session (app.js newLocalSession …)
-function newLocalSession(mode: string, options: { players?: number; handSize?: number; difficulty?: number; moveLimit?: number; noUndo?: boolean },
+function uniqueTable(): string {
+  return Math.floor(platform.nowMs()).toString(36) + Math.floor(Math.random() * 0x100000000).toString(36).padStart(7, "0");
+}
+function newLocalSession(mode: string, options: { players?: number; handSize?: number; difficulty?: number; moveLimit?: number; noUndo?: boolean; specials?: Specials },
   extras?: { seed?: number; stageId?: string; mastery?: boolean }): Session {
   const seed = extras?.seed != null ? extras.seed : Math.floor(Math.random() * 0x7fffffff);
-  const opts = { players: options.players || 4, handSize: options.handSize, difficulty: options.difficulty == null ? 1 : options.difficulty };
+  const opts = { players: options.players || 4, handSize: options.handSize, difficulty: options.difficulty == null ? 1 : options.difficulty, specials: options.specials };
   session = {
     mode, state: W.newGame(seed, opts), undoStack: [], moveLimit: options.moveLimit || null, stageId: extras?.stageId ?? null,
     noUndo: !!(options.noUndo || extras?.mastery), tutorialStep: mode === "learn" ? 0 : -1, eightsPlayed: 0, hintsUsed: 0, startedAt: clockMs,
     hosted: false, seat: 0, replaySeed: seed,
-    options: { players: opts.players, handSize: options.handSize, difficulty: opts.difficulty, moveLimit: options.moveLimit || null, noUndo: !!options.noUndo, mastery: extras?.mastery },
-    over: false, names: null, ai: [], away: [],
+    options: { ...opts, moveLimit: options.moveLimit || null, noUndo: !!options.noUndo, mastery: extras?.mastery },
+    over: false, names: null, ai: [], away: [], receipt: "l-" + uniqueTable(),
   };
   return session;
 }
@@ -149,8 +157,32 @@ function runAI(): void {
     if (r.error) break;
     audio.play(r.events?.some((e) => e.type === "draw") ? "draw" : "play");
     render.playEvents(r.events ?? []);
+    showSpecial(r.events ?? []);
   }
   checkEnd();
+}
+function showSpecial(events: GameEvent[]): void {
+  for (const event of events) {
+    let msg: Msg | null = null;
+    if (event.type === "skip" && event.player != null) msg = { key: "seatSkipped", vars: { name: seatNames()[event.player]! } };
+    if (event.type === "reverse") msg = { key: "directionReversed" };
+    if (event.type === "draw-two") announce(T("drawStack", { n: event.count ?? 2 }));
+    if (msg) { app.specialNote = { msg, until: clockMs + 2400 }; announce(msgText(msg)); }
+  }
+}
+export function specialNote(): string {
+  return app.specialNote && app.specialNote.until > clockMs ? msgText(app.specialNote.msg) : "";
+}
+
+function saveMatch(s: Session, closed = false): void {
+  const match = s.match;
+  if (!match) return;
+  const head = { id: match.id, at: Math.floor(platform.nowMs()), hand: match.hand, tick: s.state.tick };
+  Sv.putMatch(platform.progress(), closed ? { ...head, closed: true } : {
+    ...head, closed: false, target: match.target, scores: match.scores, state: W.serialize(s.state),
+    difficulty: s.options.difficulty, recorded: match.recorded, eights: s.eightsPlayed, hints: s.hintsUsed,
+  });
+  platform.persist();
 }
 function checkEnd(): void {
   if (!session || session.state.winner === null || session.over) return;
@@ -192,16 +224,18 @@ export function commit(cmd: Cmd): void {
     flashInvalid();
     return;
   }
+  showSpecial(r.events ?? []);
   if (cmd.type === "play") {
     const card = W.cardById(cmd.cardId);
     if (card.rank === 8) { s.eightsPlayed++; audio.play("eight"); } else audio.play("play");
     app.selected = null;
     render.playEvents(r.events ?? []);
-    if (s.state.pendingSuitFor === 0) { openSuitPicker(); rerender(); return; }
+    if (s.state.pendingSuitFor === 0) { saveMatch(s); openSuitPicker(); rerender(); return; }
   } else if (cmd.type === "draw") audio.play("draw");
   else if (cmd.type === "declareSuit") audio.play("confirm");
   advanceTutorial(cmd);
   runAI();
+  if (!s.over) saveMatch(s);
   rerender();
   announceTurn();
 }
@@ -212,7 +246,7 @@ export function onCardChosen(cardId: number): void {
   if (!la.plays.includes(cardId)) {
     audio.play("error");
     const top = s.state.discardPile[s.state.discardPile.length - 1]!;
-    announce(T("cantPlay", { card: cardName(W.cardById(cardId)), suit: L.suitName(s.state.activeSuit ?? ""), rank: W.rankName(top.rank) }));
+    announce(s.state.drawDebt ? T("drawStack", { n: s.state.drawDebt }) : T("cantPlay", { card: cardName(W.cardById(cardId)), suit: L.suitName(s.state.activeSuit ?? ""), rank: W.rankName(top.rank) }));
     flashInvalid();
     if (!s.hosted) s.state.invalidActions++; // the rules count an illegal card (applyCommand's illegal-card path)
     return;
@@ -228,7 +262,8 @@ function announceTurn(): void {
   if (s.state.current === mySeat()) {
     audio.play("turn");
     const la = W.legalActions(s.state);
-    announce(la.plays.length === 1 ? T("yourTurnOne") : la.plays.length ? T("yourTurnN", { n: la.plays.length }) : T("yourTurnDraw"));
+    announce(s.state.drawDebt ? T("drawStack", { n: s.state.drawDebt }) :
+      la.plays.length === 1 ? T("yourTurnOne") : la.plays.length ? T("yourTurnN", { n: la.plays.length }) : T("yourTurnDraw"));
   }
 }
 /** Hint: the same legal-action API as play (app.js hint). */
@@ -237,7 +272,7 @@ export function hint(): void {
   if (!s || s.over || !humanTurn()) return;
   const la = W.legalActions(s.state);
   s.hintsUsed++;
-  if (!la.plays.length) { toast(T("hintDraw")); return; }
+  if (!la.plays.length) { toast(s.state.drawDebt ? T("takeDraw", { n: s.state.drawDebt }) : T("hintDraw")); return; }
   let best: Card | null = null, bestPts = -1;
   for (const c of s.state.hands[mySeat()]!) if (la.plays.includes(c.id) && W.cardPoints(c) > bestPts && c.rank !== 8) { best = c; bestPts = W.cardPoints(c); }
   if (!best) best = W.cardById(la.plays[0]!);
@@ -253,6 +288,8 @@ export function undo(): void {
   s.state = W.deserialize(JSON.parse(snap));
   s.state.difficulty = s.options.difficulty;
   s.over = false;
+  app.selected = null;
+  app.specialNote = null;
   audio.play("select");
   rerender();
   announce(T("undone"));
@@ -334,6 +371,12 @@ export function turnText(): string {
     : st.current === mySeat() ? T("yourTurnTag", { name: names[st.current]! }) : names[st.current]!;
   return T("turnLine", { name: turnName, top: topText(st), suit: st.activeSuit ? L.suitName(st.activeSuit) : "—" });
 }
+export function matchText(): string {
+  const match = session?.match;
+  if (!match) return "";
+  const names = seatNames();
+  return T("matchStanding", { hand: match.hand, target: match.target, scores: match.scores.map((points, i) => `${names[i]} ${points}`).join(" · ") });
+}
 export function opponentsText(): string {
   const s = session;
   if (!s) return "";
@@ -352,16 +395,31 @@ function finishRound(): void {
   const elapsed = clockMs - s.startedAt;
   let unlocked: string[] = [];
   const doc = platform.progress();
-  if (!s.hosted) {
+  const freshResult = !s.match?.recorded;
+  if (!s.hosted && freshResult) {
     unlocked = Sv.recordRound(doc, {
       mode: s.mode, stageId: s.stageId, won, score: st.score ? st.score.total : 0, moves: st.moveCount, eightsPlayed: s.eightsPlayed,
       invalid: st.invalidActions, hints: s.hintsUsed, day: s.mode === "daily" ? new Date(platform.nowMs()).toISOString().slice(0, 10) : null,
       journeyTotal: C.JOURNEY.length,
     });
-    platform.persist();
     for (const id of unlocked) announce(T("achievementUnlocked", { name: achievementName(id) }));
   }
   const names = seatNames();
+  if (freshResult) {
+    Sv.recordSeats(doc, s.receipt, {
+      at: Math.floor(platform.nowMs()), mode: s.mode, winner: st.winner!, points: st.score?.total ?? 0,
+      seats: st.hands.map((_, i) => ({
+        id: i === me ? "you" : s.seatIds?.[i] ? "online-" + s.seatIds[i]!.toLowerCase() : `rival-${i}`,
+        name: s.seatIds?.[i] && i !== me ? names[i]! : "",
+      })),
+    });
+  }
+  if (s.match && freshResult) {
+    s.match.scores = s.match.scores.map((value, i) => value + (i === st.winner ? st.score?.total ?? 0 : 0));
+    s.match.recorded = true;
+    saveMatch(s, s.match.scores[st.winner!]! >= s.match.target);
+  } else if (freshResult) platform.persist();
+  const complete = !!s.match && s.match.scores[st.winner!]! >= s.match.target;
   const extra: string[] = [];
   extra.push(st.terminalReason === "empty-hand" ? T("endedEmpty") : st.terminalReason === "abandoned" ? T("endedAbandoned") : T("endedStock"));
   if (!s.hosted) {
@@ -374,13 +432,14 @@ function finishRound(): void {
   let next: Stage | null = null;
   if (s.mode === "journey" && s.stageId && won) next = C.JOURNEY[parseInt(s.stageId.slice(1), 10)] ?? null;
   app.results = {
-    won, headline: won ? T("youWin") : T("winsRound", { name: s.hosted ? names[st.winner!]! : T("rivalN", { n: st.winner! }) }),
+    won, headline: complete ? T("winsMatch", { name: names[st.winner!]! }) : won ? T("youWin") : T("winsRound", { name: names[st.winner!]! }),
     rows: (st.score ? st.score.breakdown : []).map((r) => ({ name: names[r.player]!, cards: r.cards, points: r.points, winner: r.player === st.winner })),
     total: st.score ? st.score.total : 0, extra: extra.join(" · "), unlocked, nextStage: next, hosted: s.hosted,
+    match: s.match ? { scores: s.match.scores, target: s.match.target, complete } : null,
   };
   // signed in: every solo mode but Learn posts the round (its score when won, else 0) to the high-score board
   app.lb = null;
-  if (!s.hosted && s.mode !== "learn" && platform.signedIn()) {
+  if (!s.hosted && freshResult && s.mode !== "learn" && platform.signedIn()) {
     app.lb = "posting";
     const round = s;
     void platform.postScore(won && st.score ? Math.max(0, st.score.total) : 0).then((r) => { if (session === round) app.lb = r; });
@@ -403,9 +462,14 @@ export function enterGame(): void {
   app.selected = null;
   app.stack = [];
   app.dialog = null;
+  app.specialNote = null;
   show("game", false);
   app.focusNext = null;
   runAI();
+  if (session && !session.over) {
+    saveMatch(session);
+    if (session.state.pendingSuitFor === mySeat()) openSuitPicker();
+  }
   rerender();
   announceTurn();
 }
@@ -414,7 +478,46 @@ export function startLearn(): void {
   enterGame();
   announce(T("lessonFirst", { title: TN("tutorial", C.TUTORIAL[0]!.id, [C.TUTORIAL[0]!.title])[0]! }));
 }
-export function startPractice(): void { newLocalSession("practice", { players: app.setup.players, difficulty: app.setup.difficulty }); enterGame(); }
+export function startPractice(): void {
+  const { players, difficulty, target, specials } = app.setup;
+  const s = newLocalSession(target ? "match" : "practice", { players, difficulty, specials, noUndo: target > 0 });
+  if (target) {
+    const id = "m-" + uniqueTable();
+    s.match = { id, target, scores: Array.from({ length: players }, () => 0), hand: 1, recorded: false };
+    s.receipt = id + "-1";
+  }
+  enterGame();
+}
+export function savedMatches(): OpenMatch[] {
+  return Object.values(platform.progress().matches).filter((match): match is OpenMatch => !match.closed)
+    .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+}
+export function resumeMatch(id: string): void {
+  const m = platform.progress().matches[id];
+  if (!m || m.closed) return;
+  let state: State;
+  try { state = W.deserialize(m.state); } catch { toast(T("savedTableUnreadable")); return; }
+  const s = newLocalSession("match", { players: state.players, difficulty: m.difficulty, specials: state.specials, noUndo: true }, { seed: state.seed });
+  s.state = state;
+  s.state.difficulty = m.difficulty;
+  s.match = { id, target: m.target, scores: m.scores.slice(), hand: m.hand, recorded: m.recorded };
+  s.receipt = `${id}-${m.hand}`;
+  s.eightsPlayed = m.eights;
+  s.hintsUsed = m.hints;
+  enterGame();
+}
+export function exportHistory(): void {
+  const row = Sv.seatStats(platform.progress()).find((entry) => entry.id === app.recordSeat);
+  if (!row) return;
+  const { id: _id, ...history } = row;
+  try { clipboard.writeText(JSON.stringify({ ...history, name: historyName(row.id, row.name) }, null, 2)); toast(T("historyCopied")); }
+  catch { toast(T("historyCopyFailed")); }
+}
+export function historyName(id: string, name: string): string {
+  if (id === "you") return T("you");
+  if (id.startsWith("rival-")) return T("rivalN", { n: Number(id.slice(6)) });
+  return name || T("colPlayer");
+}
 export function startDaily(): void { newLocalSession("daily", { players: 4, difficulty: 1 }, { seed: W.dailySeed(new Date(platform.nowMs())) }); enterGame(); }
 export function startJourneyStage(stage: Stage): void {
   newLocalSession("journey", { players: stage.players, difficulty: stage.difficulty, handSize: stage.handSize, moveLimit: stage.moveLimit },
@@ -431,9 +534,9 @@ export function play(): void {
 }
 export function restartRound(): void {
   const s = session;
-  if (!s || s.hosted) return;
+  if (!s || s.hosted || s.match) return;
   const o = s.options;
-  newLocalSession(s.mode, { players: o.players, handSize: o.handSize, difficulty: o.difficulty, moveLimit: o.moveLimit ?? undefined, noUndo: o.noUndo },
+  newLocalSession(s.mode, { players: o.players, handSize: o.handSize, difficulty: o.difficulty, moveLimit: o.moveLimit ?? undefined, noUndo: o.noUndo, specials: o.specials },
     { seed: s.replaySeed, stageId: s.stageId ?? undefined, mastery: o.mastery });
   enterGame();
 }
@@ -441,10 +544,21 @@ export function playAgain(): void {
   const s = session;
   if (!s) { show("title"); return; }
   if (s.hosted) { leaveToTitle(); show("hosted"); return; }
+  if (s.match) {
+    if (!s.over) return;
+    if (app.results?.match?.complete) { leaveToTitle(); show("setup"); return; }
+    const prior = s.match;
+    const next = newLocalSession("match", { players: s.state.players, difficulty: s.options.difficulty, specials: s.state.specials, noUndo: true });
+    next.match = { ...prior, hand: prior.hand + 1, recorded: false };
+    next.state.current = prior.hand % next.state.players;
+    next.receipt = `${prior.id}-${next.match.hand}`;
+    enterGame();
+    return;
+  }
   if (s.mode === "daily" || s.mode === "journey" || s.mode === "challenge") restartRound();
   else {
     const o = s.options;
-    newLocalSession(s.mode, { players: o.players, handSize: o.handSize, difficulty: o.difficulty, moveLimit: o.moveLimit ?? undefined, noUndo: o.noUndo },
+    newLocalSession(s.mode, { players: o.players, handSize: o.handSize, difficulty: o.difficulty, moveLimit: o.moveLimit ?? undefined, noUndo: o.noUndo, specials: o.specials },
       s.mode === "learn" ? { seed: 1337 } : undefined);
     enterGame();
   }
@@ -496,7 +610,7 @@ async function joinWith(H: Hosted, get: () => Promise<Room | null>, busy: Msg, n
     H.status = kind === "terms-required" ? { key: "termsRequiredShort" } : { key: "tablesUnavailable" };
   }
 }
-export function hostTable(): void { const H = app.hosted; void joinWith(H, () => Online.hostTable(platform.adapter, platform.displayName()), { key: "hostingTable" }, { key: "createFailed" }); }
+export function hostTable(): void { const H = app.hosted; void joinWith(H, () => Online.hostTable(platform.adapter, platform.displayName(), app.hostedRules), { key: "hostingTable" }, { key: "createFailed" }); }
 export function quickJoin(): void { const H = app.hosted; void joinWith(H, () => Online.quickJoin(platform.adapter, platform.displayName()), { key: "joiningTable" }, { key: "joinFailed" }); }
 export function joinByCode(): void {
   const H = app.hosted;
@@ -561,9 +675,11 @@ function onSnap(snap: Snap): void {
     session = {
       mode: "hosted", state: view, undoStack: [], moveLimit: null, stageId: null, noUndo: true, tutorialStep: -1, eightsPlayed: 0, hintsUsed: 0,
       startedAt: clockMs, hosted: true, seat: snap.seat, replaySeed: 0, options: { players: 4, difficulty: 1, moveLimit: null, noUndo: true },
-      over: false, names: snap.names, ai: snap.ai, away: snap.away,
+      over: false, names: snap.names, ai: snap.ai, away: snap.away, seatIds: snap.seatIds,
+      receipt: "h-" + (app.hosted.table?.room.gameSessionId ?? app.hosted.table?.room.id ?? uniqueTable()).toLowerCase(),
     };
     app.selected = null;
+    app.specialNote = null;
     app.stack = [];
     show("game", false);
     app.focusNext = null;
@@ -574,6 +690,7 @@ function onSnap(snap: Snap): void {
   s.names = snap.names;
   s.ai = snap.ai;
   s.away = snap.away;
+  s.seatIds = snap.seatIds;
   if (snap.over && !view.score) s.state.score = snap.over.score;
   const names = seatNames();
   const events: GameEvent[] = snap.events ?? [];
@@ -585,6 +702,7 @@ function onSnap(snap: Snap): void {
     if (others.length) audio.play(others.some((e) => e.type === "draw") ? "draw" : "play");
   }
   render.playEvents(events);
+  showSpecial(events);
   if (app.selected != null && !(s.state.hands[s.seat] ?? []).some((c) => c.id === app.selected)) app.selected = null;
   rerender();
   if (!s.over && s.state.pendingSuitFor === s.seat && app.dialog !== "suit") { openSuitPicker(); return; }
@@ -694,8 +812,9 @@ export function wipeProgress(): void { platform.wipe(); closeDialog(); announce(
 
 // ------------------------------------------------------------------ boot and lifecycle
 let hidden = false;
+let loadingProgress: number | null = 0;
 onFixedUpdate(() => {
-  if (hidden) return;
+  if (hidden || loadingProgress !== null) return;
   clockMs += 1000 / 60;
   timers.advance(1 / 60);
   if (platform.signedIn() && app.screen === "hosted" && !app.hosted.lobby && clockMs - invitePoll > 5000) { invitePoll = clockMs; void refreshInvites(); }
@@ -713,7 +832,11 @@ function applyOptions(): void {
   render.setTheme(themeNow());
   render.setSuitPalette(platform.options.cvdPalette ? "cvd" : "standard");
 }
-onStart(() => {
+onStart(async () => {
+  setReady(false, { label: "Wild Eights" });
+  await files.fetch(["assets/ui-style.json", ...audio.sfxPaths], ({ loadedBytes, totalBytes }) => {
+    loadingProgress = totalBytes > 0 ? loadedBytes / totalBytes : 1;
+  });
   showCursor();
   setFixedRate(60);
   initStyles();
@@ -723,6 +846,8 @@ onStart(() => {
   applyOptions();
   applyLook();
   show("title", false);
+  loadingProgress = null;
+  setReady(true);
 });
 onPreferencesChange((p) => render.setReducedMotion(p.reducedMotion));
 platform.onOptionsChange(applyOptions);
@@ -738,6 +863,7 @@ onResume(() => { hidden = false; audio.setMusic(true); });
 
 let frameDt = 0;
 onUpdate((dt) => {
+  if (loadingProgress !== null) return;
   frameDt = dt;
   applyLook();
   applyTokens(ui.preferences().highContrast);
@@ -745,6 +871,14 @@ onUpdate((dt) => {
   app.toasts = app.toasts.filter((t) => t.until > clockMs);
 });
 onRender(__l10nRender(() => {
+  if (loadingProgress !== null) {
+    const progress = loadingProgress;
+    ui.place("loading", "center", () => ui.column("loading-content", () => {
+      ui.heading("Wild Eights");
+      ui.progress(progress, 200);
+    }, { spacing: 8, align: "center" }));
+    return;
+  }
   const wasPlaying = inPlay();
   const f = frame();
   const rect = drawScreens();

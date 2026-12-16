@@ -1,6 +1,6 @@
 # Wild Eights — running specification (StarHermit engine)
 
-Wild Eights is a StarHermit engine script game (engine 1.55.0, host API minor 55): one package
+Wild Eights is a StarHermit engine script game (engine 1.62.0, host API minor 62): one package
 (`native/main.ts` entry) played natively by the StarHermit client and in browsers through the
 engine's web runtime (`index.html` loader + `starhermit-files.json`, written by `npm run package`).
 
@@ -9,18 +9,21 @@ engine's web runtime (`index.html` loader + `starhermit-files.json`, written by 
   and its player declares the next suit; a blocked player draws up to 3 cards (a playable draw keeps
   the turn); the first empty hand wins and scores the points left in the rivals' hands (8 = 50,
   A = 15, faces 10, pips face value); a dead stock ends by fewest points.
-- Modes: Learn (four lessons, seed 1337, one Relaxed rival), Practice (1–3 rivals, Relaxed /
-  Regular / Expert, undo), Daily (one seed per UTC day from the platform clock, else the device's),
+- Practice and hosted rooms can independently enable Queen skips, Ace reversals, and stacking Draw Two penalties. All three start off. A penalty permits a two of any suit or drawing the full amount and passing. A last-card two takes effect before scoring.
+- Modes: Learn (four lessons, seed 1337, one Relaxed rival), Practice (1–3 rivals, Beginner /
+  Regular / Expert, undo in one-hand games), Daily (one seed per UTC day from the platform clock, else the device's),
   Journey (40 stages, each unlocked by the previous win, best moves kept), Challenges (four fixed
   seeds, no undo), Hosted Play (below). The first Play runs Learn; later Play opens the modes.
-- Records: rounds played/won, best score, best streak, Daily days, seven local achievements, and
-  the `high-score` leaderboard's top ten.
+- Practice can also play a match to 100, 250 or 500 points. Each hand adds the normal score to its winner, the opening seat rotates between hands, and unfinished matches save and resume independently.
+- Beginner rivals spend a playable eight immediately. Regular and Expert keep their existing strategies.
+- Records show rounds, wins, win rate, best score, best streak, Daily days, achievements, and the `high-score` leaderboard's top ten. Each seat has total hands, wins, points earned and recent history. Its export copies a JSON summary with up to twelve recent hands.
 
 ## Screens and controls
-- Title, modes, Journey, challenges, practice setup, hosted play, table, results, settings, help,
+- Title, modes, Journey, challenges, practice setup, saved matches, hosted play, table, results, settings, help,
   records; pause, suit-declaration and erase-progress dialogs. Every screen is linked from the title
   or the modes. Phones in portrait stack HUD / lesson / table / hand; short landscape shows
   HUD | table | hand; the page header is hidden there mid-round.
+- Startup shows asset download progress before the title opens. The title menu includes Quit.
 - Table: the hand tray's card buttons (named "Q of clubs, playable") or the cards on the 3D table
   (pointer or finger; scene taps are skipped while `ui.pointerCaptured()`), Draw, Hint, Undo
   (Practice), Pause.
@@ -389,9 +392,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 Toasts use native engine stacking, styling, accessibility and lifetime management.
 
@@ -401,4 +404,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.55.0 and later, slow devices get the engine's resolution and quality budget at the lowest graphics levels.

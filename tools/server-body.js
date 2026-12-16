@@ -38,7 +38,7 @@ function newTable(ctx) {
   var ss = {
     kind: 'table',
     seats: seatsFromRoom(ctx),
-    state: W.serialize(W.newGame(seed, { players: SEATS, difficulty: DIFFICULTY })),
+    state: W.serialize(W.newGame(seed, { players: SEATS, difficulty: DIFFICULTY, specials: ctx.room.metadata && ctx.room.metadata.specials })),
     left: [false, false, false, false],
     offlineSince: [null, null, null, null],
     seen: [],
@@ -93,7 +93,7 @@ function snapFor(ss, st, seat, events, now) {
   for (var i = 0; i < SEATS; i++) { ai.push(!!ss.seats[i].ai); away.push(!ss.seats[i].ai && aiPlays(ss, i, now)); }
   return {
     type: 'snap', seat: seat,
-    names: ss.seats.map(function (s) { return s.name; }), ai: ai, away: away,
+    names: ss.seats.map(function (s) { return s.name; }), seatIds: ss.seats.map(function (s) { return s.userId; }), ai: ai, away: away,
     view: W.publicSnapshot(st, seat), events: eventsFor(events, seat), over: ss.over
   };
 }

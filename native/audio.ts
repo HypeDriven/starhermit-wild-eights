@@ -16,6 +16,7 @@ const SAMPLES: Record<Sfx, string[]> = {
   draw: ["card-draw"], eight: ["wild-eight-chime"], error: ["ui-error-buzz"], win: ["victory-fanfare"], lose: ["defeat-descend"],
   turn: ["turn-notify", "turn-tap"],
 };
+export const sfxPaths = Object.values(SAMPLES).flat().map(name => `sfx/${name}.opus`);
 const banks = new Map<Sfx, SoundBank>();
 export function play(ev: Sfx): void {
   try { banks.get(ev)?.play(); } catch { /* voice limit */ }
