@@ -71,9 +71,9 @@ async function playRound(mode, maxTurns = 250) {
 try {
   await page.goto(url, { waitUntil: 'load', timeout: 120000 });
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor({ timeout: 90000 }).catch(() => log('no Play button'));
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(25000);
   await shot('title');
-  log('buttons:', (await page.getByRole('button').allInnerTexts().catch(() => [])).join(' | '));
+  log('aria:', (await page.locator('body').ariaSnapshot().catch(() => '')).replace(/\n/g, ' ').slice(0, 500));
   await tapName('How to Play'); await shot('howto');
   await tapName('Back'); await page.waitForTimeout(500);
   await tapName('Play'); await shot('modes');
