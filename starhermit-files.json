@@ -121,7 +121,7 @@
     "favicon.png.ktx2": {"sha256": "0693b6c511e6e2ce89981e989c8de83b2e42e620a0d87530a20af5b75216f211", "size": 87776},
     "icon.png": {"sha256": "f345edd0f7b52ca83c191313028ddbf4e2196778689fc155c86cebfc6b1f12a7", "size": 10553},
     "icon.png.ktx2": {"sha256": "4b4ef1f4c4f4a42e4ae3538219124c6e1bc94a21a6c5df816e544a07f070d132", "size": 87776},
-    "index.html": {"sha256": "dc084a331564d58a26547e4286d2998b49ecbfe28c1b8a8df321f6e70ec6420f", "size": 1781},
+    "index.html": {"sha256": "3bf81d1228fe7f3fc582b992bc4989a0c1171ee29018f3a78427843ca4fb09a2", "size": 1781},
     "js/content.js": {"sha256": "98b4b9b309bfa7d7198243e12c27a7a8feac89dc6407766370d22104d4655119", "size": 6586},
     "js/game.js": {"sha256": "073ff79f1166647c80cf37f15c0bdfda7b38085d5b4269cb7d5f5eeb867d94e9", "size": 19728},
     "js/online.js": {"sha256": "3fa1fb43cae5bcb0376fe586ae1056866b8e1dbd02dcdc578ba2daa0bcd1743e", "size": 9150},
@@ -138,7 +138,7 @@
     "native/render.ts": {"sha256": "35e29bfc730a07eb551a290dd4d9ca1239e59ab85fc508347d9aec44b18eb2a9", "size": 34537},
     "native/screens.ts": {"sha256": "08b60edb7de9bb25785d07bbd8faa6034c9fda7b958600e1573ea30670fcb700", "size": 38455},
     "native/style.ts": {"sha256": "5d69b68bbfaa20e8ec2d06af7b890ed8847ee0dc149b4e5e361b230bca989611", "size": 2703},
-    "publication.json": {"sha256": "030684b957eb5e05ad5ff7ce74f9d311d926d117c98fa22ac7eaa2b404713d1d", "size": 4120},
+    "publication.json": {"sha256": "f4dff4dfd0da9479a2229c5e3e602fd5cc5c7e4213f53f19a2c9af218fbb582a", "size": 4192},
     "server.js": {"sha256": "429a8d22128223de28792f5f37dfb4993cfc41c8d19a13975c57c2961eb97583", "size": 34128},
     "sfx/card-draw.opus": {"sha256": "d55a8cb0a30c094753ce8815a660445518f9b5d0acd90f08b8b25906e919112d", "size": 12444},
     "sfx/card-play-felt.opus": {"sha256": "49625c70b0f66aea23fb65db246c91ac3107ae897be2b4d4275e7909cf4ec832", "size": 13020},
@@ -154,7 +154,7 @@
     "sfx/ui-select-tick.opus": {"sha256": "73b56f6d3a7e4a5f69c51ad4bc02d468f2e31bee6dd9c56bdd579f1210230677", "size": 11318},
     "sfx/victory-fanfare.opus": {"sha256": "04cdc7d7a24a427df5e4b0b664968f1ce4511ddde4fae90f5adb1ecaa01bb60e", "size": 40679},
     "sfx/wild-eight-chime.opus": {"sha256": "0665cba157f2e2e76811440f3d980f1bb219571c17855666f59d7e5057292046", "size": 27827},
-    "starhermit.txt": {"sha256": "e34e77a0b8e45dc11e724be97a19525574aba6a2ec0b11fc94460b5f060ded57", "size": 2003}
+    "starhermit.txt": {"sha256": "e69b56958fdb8adae250d41ef6ef68eece140038a94299378c1a6ffd6bb1568e", "size": 2003}
   },
   "excluded": ["LICENSE.md", "assets/localization/common.json", "assets/strings.json", "coverart.png", "favicon.svg", "package.json", "sfx/manifest.json", "sfx/manifest.md", "spec.md", "tests/", "todo.md", "tools/", "tsconfig.json"],
   "format": 1

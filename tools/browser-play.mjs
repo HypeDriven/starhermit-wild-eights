@@ -88,7 +88,7 @@ for (const v of views) {
     await press(find('Daily Challenge'));
     await page.waitForTimeout(3000);
     await shot('table');
-    for (let turn = 0; turn < 300; turn++) {
+    for (let turn = 0; turn < 600; turn++) {
       if (await page.getByText(/^Round over/).count()) { done = true; break; }
       const suit = page.getByRole('button', { name: /^(hearts|diamonds|clubs|spades) \(\d+\)$/ }).first();
       if (await suit.count()) { await press(suit); await page.waitForTimeout(400); continue; }
