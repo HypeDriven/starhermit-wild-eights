@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T09:42:55.598294+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T18:31:19.908113+00:00",
+    "coverArtUpdatedAt": "2026-12-18T20:34:39.61807+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T18:31:19.889339+00:00",
+      "deployedAt": "2026-12-18T20:34:39.592789+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Match cards by suit or rank, use wild eights to change suit, and be the first to empty your hand.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T18:31:20.060Z",
-  "sourceCommit": "c356e8e23b76dd6989b5a72444dd12347a7f7e4d",
-  "bytesReceived": 1646824,
-  "archiveSha256": "0fb1e1819f856c01885024188611398c17b731a6c1fdd2d4c21089ba1c4bae6d",
+  "publishedAt": "2026-12-18T20:34:39.749Z",
+  "sourceCommit": "b8789f1704dd82c2cad2ec5d2cd0569dfa574bd3",
+  "bytesReceived": 1646844,
+  "archiveSha256": "67a0f94b4ce60c5753000d8206e8fc1057cadbb826c2bc934a47698cef7f886e",
   "indexSha256": "65e07c9e1488c128de20b33fd636a75cb418f55424e5707c3ccd804219297406",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 1646824,
+    "bytesReceived": 1646844,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
